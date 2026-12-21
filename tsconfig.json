@@ -25,5 +25,12 @@
     "expo-env.d.ts",
     "nativewind-env.d.ts"
   ],
+  // supabase/functions/*: Node/RN projesi icin degil, Supabase'in Deno
+  // calisma zamani icin yazilmis edge function'lar. `Deno` globali ve
+  // `https://esm.sh/...` gibi uzak importlar Deno'da gecerli ama tsc bunlari
+  // Node/RN baglaminda kontrol ettigi icin "Cannot find name 'Deno'" gibi
+  // sahte hatalar veriyordu -- kod bozuk degildi, yanlis baglamda
+  // kontrol ediliyordu.
+  "exclude": ["supabase/functions/**/*"],
   "extends": "expo/tsconfig.base"
 }
