@@ -91,7 +91,7 @@ android {
 
     namespace 'com.tumurelsedrakiney.pitchebak'
     defaultConfig {
-        applicationId 'com.tumurelsedrakiney.pitchebak.dev'
+        applicationId 'com.tumurelsedrakiney.pitchebak'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 20
