@@ -461,18 +461,18 @@ export default function AuthScreen() {
           redirectUrl += (redirectUrl.includes("?") ? "&" : "?") + `e=${encodeURIComponent(eVal)}`;
         }
 
-        // Kayıt öncesi users tablosunda aynı e-posta var mı kontrol et.
+        // Kayıt öncesi aynı e-posta ile kayıt var mı kontrol et.
         // Varsa kullanıcıyı yeni kayıt yerine şifre sıfırlamaya yönlendir.
-        const { data: existingUser, error: existingUserError } = await supabase
-          .from("users")
-          .select("id")
-          .ilike("email", normalizedEmail)
-          .limit(1)
-          .maybeSingle();
+        // users tablosu doğrudan sorgulanmıyor: e-posta sütunu herkese açık
+        // okunamamalı. Sunucudaki email_exists yalnızca evet/hayır döndürür.
+        const { data: emailTaken, error: existingUserError } = await supabase.rpc(
+          "email_exists",
+          { p_email: normalizedEmail }
+        );
 
         if (existingUserError) throw existingUserError;
 
-        if (existingUser) {
+        if (emailTaken) {
           setIsLoading(false);
           Alert.alert(
             t("general.error"),
@@ -550,7 +550,6 @@ export default function AuthScreen() {
 
   const handleForgotPassword = async () => {
     const trimmedEmail = email.trim();
-    const normalizedEmail = trimmedEmail.toLowerCase();
     if (!trimmedEmail) {
       Alert.alert(t("general.error"), t("auth.forgotPasswordEnterEmail"));
       return;
@@ -643,14 +642,14 @@ export default function AuthScreen() {
 
     setIsLoading(true);
     try {
-      const { data: existingUser, error: existingUserError } = await supabase
-        .from("users")
-        .select("id")
-        .in("email", [trimmedEmail, normalizedEmail])
-        .maybeSingle();
+      // users tablosu doğrudan sorgulanmıyor (bkz. kayıt akışındaki not).
+      const { data: emailTaken, error: existingUserError } = await supabase.rpc(
+        "email_exists",
+        { p_email: trimmedEmail }
+      );
 
       if (existingUserError) throw existingUserError;
-      if (!existingUser) {
+      if (!emailTaken) {
         Alert.alert(t("general.error"), t("auth.forgotPasswordEmailNotFound"));
         return;
       }

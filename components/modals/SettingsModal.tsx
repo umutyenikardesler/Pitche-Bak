@@ -108,17 +108,17 @@ export default function SettingsModal({
 
         const { data: userRow, error: userError } = await supabase
           .from("users")
-          .select("email, role")
+          .select("role")
           .eq("id", userId)
           .single();
 
-        if (userError) {
-          // DB'den alamazsak auth e-postasına düş
-          setAccountEmail(authEmail);
-          return;
-        }
+        // E-posta users tablosundan okunmuyor: orada herkese açık olmamalı
+        // (bkz. supabase/deferred/lock_users_email.sql). Oturumdaki adres zaten
+        // doğru kaynak.
+        setAccountEmail(authEmail);
 
-        setAccountEmail(userRow?.email ?? authEmail);
+        if (userError) return;
+
         setUserRole(userRow?.role ?? null);
       } catch {
         // Sessizce geç; UI'da "-" görünecek

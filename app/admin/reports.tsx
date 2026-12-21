@@ -67,7 +67,7 @@ export default function AdminReportsScreen() {
     setIsAdmin(true);
     const [{ data, error }, totalRes] = await Promise.all([
       fetchAdminReports(),
-      supabase.from('users').select('*', { count: 'exact', head: true }),
+      supabase.from('users').select('id', { count: 'exact', head: true }),
     ]);
 
     if (!error && data) setReports(data);

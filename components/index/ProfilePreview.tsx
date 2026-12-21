@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "@/services/supabase";
+import { PUBLIC_USER_COLUMNS } from "@/lib/userColumns";
 import { blockUser } from "@/services/blocks";
 import { useBlockedUserGuard } from "@/hooks/useBlockedUserGuard";
 import { createNotification } from "@/services/triggerPushNotification";
@@ -31,13 +32,11 @@ interface UserData {
   id: string;
   name: string;
   surname: string;
-  email: string;
   profile_image: string;
   age: number;
   height: number;
   weight: number;
   description: string;
-  match_count: number;
 }
 
 interface ProfilePreviewProps {
@@ -124,7 +123,7 @@ export default function ProfilePreview({
       setLoading(true);
       const { data, error } = await supabase
         .from("users")
-        .select("*")
+        .select(PUBLIC_USER_COLUMNS)
         .eq("id", userId)
         .single();
 

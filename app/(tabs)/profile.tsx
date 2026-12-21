@@ -3,6 +3,7 @@ import { Text, View, ScrollView, Alert, TouchableOpacity, DeviceEventEmitter, Mo
 import { useFocusEffect } from "@react-navigation/native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { supabase } from "@/services/supabase";
+import { PUBLIC_USER_COLUMNS } from "@/lib/userColumns";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -304,7 +305,7 @@ export default function Profile() {
 
     let { data: userInfo, error } = await supabase
       .from("users")
-      .select("*")
+      .select(PUBLIC_USER_COLUMNS)
       .eq("id", userIdToFetch)
       .single();
 
@@ -328,7 +329,7 @@ export default function Profile() {
           { onConflict: "id" }
         );
         if (!insertErr) {
-          const res = await supabase.from("users").select("*").eq("id", userIdToFetch).single();
+          const res = await supabase.from("users").select(PUBLIC_USER_COLUMNS).eq("id", userIdToFetch).single();
           userInfo = res.data as typeof userInfo;
           error = res.error;
         }

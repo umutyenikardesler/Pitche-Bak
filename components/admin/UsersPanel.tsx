@@ -72,13 +72,16 @@ export default function UsersPanel({ refreshToken = 0 }: Props) {
 
     (async () => {
       const from = page * PAGE_SIZE;
-      const { data, count, error } = await supabase
-        .from('users')
-        .select('id, name, surname, email, created_at', { count: 'exact' })
-        // id ikinci ölçüt: aynı damgalı satırlar sayfalar arasında kaymasın.
-        .order('created_at', { ascending: false, nullsFirst: false })
-        .order('id', { ascending: false })
-        .range(from, from + PAGE_SIZE - 1);
+      // E-posta users tablosundan okunamıyor (herkese açık olmamalı); liste
+      // yalnızca admin rolündeki oturuma satır veren admin_list_users ile
+      // çekiliyor. Toplam sayı yalnızca id sütunuyla sayılabiliyor.
+      const [pageRes, countRes] = await Promise.all([
+        supabase.rpc('admin_list_users', { p_limit: PAGE_SIZE, p_offset: from }),
+        supabase.from('users').select('id', { count: 'exact', head: true }),
+      ]);
+      const data = pageRes.data as UserRow[] | null;
+      const count = countRes.count;
+      const error = pageRes.error ?? countRes.error;
 
       if (request !== requestRef.current) return;
 
