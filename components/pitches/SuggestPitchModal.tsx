@@ -103,9 +103,9 @@ export default function SuggestPitchModal({ visible, onClose, initialDistrictId 
             alignItems: 'center',
             justifyContent: 'space-between',
             paddingHorizontal: 16,
-            paddingBottom: 12,
+            paddingBottom: 8,
             backgroundColor: colors.primary,
-            paddingTop: safeTop + 12,
+            paddingTop: safeTop + 2,
           }}
         >
           <Text style={{ color: 'white', fontWeight: '700', fontSize: 18 }}>
@@ -124,9 +124,15 @@ export default function SuggestPitchModal({ visible, onClose, initialDistrictId 
           style={{ flex: 1 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 16 }}
         >
-          <Text style={{ color: colors.textMuted, marginBottom: 12 }}>
+          {/* Tek satıra sığsın: küçülmeye izin ver, taşarsa kısalt. */}
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={{ color: colors.danger, fontSize: 13, fontWeight: '500', marginBottom: 8 }}
+          >
             {t('suggestPitch.intro')}
           </Text>
 

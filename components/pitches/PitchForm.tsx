@@ -2,11 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
@@ -16,8 +13,10 @@ import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/contexts/ThemeContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { fetchDistricts, type District } from '@/services/pitches';
+import { fetchDistricts, fetchProvinces, type District, type Province } from '@/services/pitches';
+import { detectProvinceFromLocation, findByName, foldTr } from '@/lib/turkeyProvince';
 import PitchLocationPicker from '@/components/maps/PitchLocationPicker';
+import ListPickerModal from '@/components/pitches/ListPickerModal';
 
 /**
  * Sahalarda sık geçen özellikler. Saha detayında olduğu gibi gösterildikleri
@@ -51,6 +50,10 @@ export function toPitchInput(values: PitchFormValues) {
   };
 }
 
+/** Alanlar arası ve başlıkla kutusu arası boşluk (formun tek ekrana sığması için dar tutuluyor). */
+const FIELD_GAP = 10;
+const LABEL_GAP = 6;
+
 /** Türkiye cep telefonu: 11 hane. */
 const PHONE_MAX_DIGITS = 11;
 
@@ -76,18 +79,12 @@ function matchDistrict(
   candidates: (string | null | undefined)[],
   provinceName?: string | null
 ) {
-  const norm = (v: string) => v.trim().toLocaleLowerCase('tr-TR');
   // Aynı ilçe adı birden çok ilde olabilir; il biliniyorsa yalnızca o ilde ara.
-  const inProvince = provinceName
-    ? districts.filter((d) => d.provinceName && norm(d.provinceName) === norm(provinceName))
+  const provinceKey = provinceName ? foldTr(provinceName) : '';
+  const inProvince = provinceKey
+    ? districts.filter((d) => d.provinceName && foldTr(d.provinceName) === provinceKey)
     : [];
-  const pool = inProvince.length > 0 ? inProvince : districts;
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const hit = pool.find((d) => norm(d.name) === norm(candidate));
-    if (hit) return hit;
-  }
-  return null;
+  return findByName(inProvince.length > 0 ? inProvince : districts, candidates);
 }
 
 export type PitchFormValues = {
@@ -133,8 +130,16 @@ export default function PitchForm({
 
   const [values, setValues] = useState<PitchFormValues>({ ...EMPTY, ...initial });
   const [districts, setDistricts] = useState<District[]>([]);
+  const [provinces, setProvinces] = useState<Province[]>([]);
+  // Seçili il formun gönderdiği veri değil (kayda yalnızca ilçe gidiyor); ilçeyi
+  // daraltmak için ayrı tutuluyor.
+  const [provinceId, setProvinceId] = useState<number | null>(null);
+  // Konumdan bulunan il; modalda en üstte ayrı gösterilir.
+  const [detectedProvinceId, setDetectedProvinceId] = useState<number | null>(null);
+  const [provincePickerOpen, setProvincePickerOpen] = useState(false);
   const [districtPickerOpen, setDistrictPickerOpen] = useState(false);
-  const [districtQuery, setDistrictQuery] = useState('');
+  // Konumla otomatik il seçimi form başına yalnızca bir kez denenir.
+  const autoProvinceTriedRef = useRef(false);
   const [locating, setLocating] = useState(false);
   // Ücret alanı yazının genişliği kadar daralıyor ki ₺ rakamın hemen sağında dursun.
   const priceInputRef = useRef<TextInput | null>(null);
@@ -152,7 +157,31 @@ export default function PitchForm({
 
   useEffect(() => {
     fetchDistricts().then(setDistricts);
+    fetchProvinces().then(setProvinces);
   }, []);
+
+  // İlçe önceden seçili geldiyse (ör. "bu ilçede saha yok" uyarısından ya da
+  // bir öneriyi düzenlerken) ya da konumla bulunduysa il ilçeden öğrenilir.
+  useEffect(() => {
+    if (values.districtId == null || districts.length === 0) return;
+    const d = districts.find((x) => x.id === values.districtId);
+    if (d?.provinceId && d.provinceId !== provinceId) setProvinceId(d.provinceId);
+    // provinceId bilerek bağımlılıkta yok: il elle değişince ilçe zaten sıfırlanıyor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values.districtId, districts]);
+
+  // Konuma göre il seçili gelsin. İlçe ya da il zaten belliyse hiç denenmez.
+  useEffect(() => {
+    if (provinces.length === 0 || autoProvinceTriedRef.current) return;
+    if (provinceId != null || values.districtId != null) return;
+    autoProvinceTriedRef.current = true;
+    detectProvinceFromLocation(provinces).then((hit) => {
+      if (!hit) return;
+      setDetectedProvinceId(hit.id);
+      // Kullanıcı bu sırada kendisi seçtiyse ezme.
+      setProvinceId((prev) => prev ?? hit.id);
+    });
+  }, [provinces, provinceId, values.districtId]);
 
   // Dışarıdan yeni başlangıç değeri gelince (ör. bir öneriyi düzenlemeye açmak).
   useEffect(() => {
@@ -163,16 +192,56 @@ export default function PitchForm({
   const set = <K extends keyof PitchFormValues>(key: K, value: PitchFormValues[K]) =>
     setValues((prev) => ({ ...prev, [key]: value }));
 
-  const districtName = useMemo(
-    () => districts.find((d) => d.id === values.districtId)?.label ?? '',
-    [districts, values.districtId]
+  // İl listesi yüklenemediyse (ya da tablo yoksa) il adımı gizlenir ve eski
+  // davranışa dönülür: tüm ilçeler tek listede.
+  const provincesAvailable = provinces.length > 0;
+
+  const provinceName = useMemo(
+    () => provinces.find((p) => p.id === provinceId)?.name ?? '',
+    [provinces, provinceId]
   );
 
-  const filteredDistricts = useMemo(() => {
-    const q = districtQuery.trim().toLocaleLowerCase('tr-TR');
-    if (!q) return districts;
-    return districts.filter((d) => (d.label ?? d.name).toLocaleLowerCase('tr-TR').includes(q));
-  }, [districts, districtQuery]);
+  // İl seçiliyken ilçe adı yeterli: il zaten üstteki alanda yazıyor, "(İzmir)"
+  // eki yalnızca il bilinmeden ilçe gösterilen eski düz listede gerekiyordu.
+  const districtName = useMemo(() => {
+    const d = districts.find((x) => x.id === values.districtId);
+    if (!d) return '';
+    return provincesAvailable ? d.name : d.label ?? d.name;
+  }, [districts, values.districtId, provincesAvailable]);
+
+  const provinceItems = useMemo(
+    () =>
+      provinces
+        .filter((p) => p.id !== detectedProvinceId)
+        .sort((a, b) => a.name.localeCompare(b.name, 'tr-TR'))
+        .map((p) => ({ id: p.id, label: p.name })),
+    [provinces, detectedProvinceId]
+  );
+
+  const detectedProvinceItem = useMemo(() => {
+    const p = provinces.find((x) => x.id === detectedProvinceId);
+    return p ? { id: p.id, label: p.name } : null;
+  }, [provinces, detectedProvinceId]);
+
+  // Seçili ilin ilçeleri; il adımı yoksa hepsi.
+  const districtItems = useMemo(
+    () =>
+      districts
+        .filter((d) => !provincesAvailable || d.provinceId === provinceId)
+        .map((d) => ({ id: d.id, label: provincesAvailable ? d.name : d.label ?? d.name }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'tr-TR')),
+    [districts, provincesAvailable, provinceId]
+  );
+
+  // İl değişince başka ile ait ilçe seçili kalmasın.
+  const selectProvince = (id: number) => {
+    setProvinceId(id);
+    setValues((prev) => {
+      if (prev.districtId == null) return prev;
+      const d = districts.find((x) => x.id === prev.districtId);
+      return d?.provinceId === id ? prev : { ...prev, districtId: null };
+    });
+  };
 
   /**
    * Konum için adresi çözüp uygular. Kullanıcı adresi elle yazdıysa dokunmaz:
@@ -221,7 +290,14 @@ export default function PitchForm({
         // İlçe: konumu alan kişi zaten o ilçede duruyor, elle seçtirmeyelim.
         // subregion Türkiye'de ilçeye denk geliyor; city bazı cihazlarda aynısını veriyor.
         const district = matchDistrict(districts, [place?.subregion, place?.city, place?.district], place?.region);
-        if (district) set('districtId', district.id);
+        if (district) {
+          // İl, ilçeden kendiliğinden türetiliyor (bkz. yukarıdaki effect).
+          set('districtId', district.id);
+        } else {
+          // İlçe eşleşmese de kişinin bulunduğu il biliniyorsa onu seç.
+          const province = findByName(provinces, [place?.region, place?.city, place?.subregion]);
+          if (province) selectProvince(province.id);
+        }
       } catch {
         // İlçe bulunamadıysa sorun değil; elle seçilebilir.
       }
@@ -245,6 +321,10 @@ export default function PitchForm({
   const handleSubmit = () => {
     if (!values.name.trim()) {
       Alert.alert(t('pitchForm.missingTitle'), t('pitchForm.missingName'));
+      return;
+    }
+    if (provincesAvailable && !provinceId) {
+      Alert.alert(t('pitchForm.missingTitle'), t('pitchForm.missingProvince'));
       return;
     }
     if (!values.districtId) {
@@ -285,12 +365,12 @@ export default function PitchForm({
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
   } as const;
 
   // Alan başlıkları uygulamanın yeşili; altlarında az boşluk.
   const label = (text: string, required = false) => (
-    <Text style={{ color: colors.primaryDark, fontWeight: '600', marginBottom: 6 }}>
+    <Text style={{ color: colors.primaryDark, fontWeight: '600', marginBottom: LABEL_GAP }}>
       {text}
       {required ? <Text style={{ color: colors.danger }}> *</Text> : null}
     </Text>
@@ -301,7 +381,7 @@ export default function PitchForm({
   return (
     <View>
       {/* Saha adı */}
-      <View className="mb-3">
+      <View style={{ marginBottom: FIELD_GAP }}>
         {label(t('pitchForm.name'), true)}
         <TextInput
           value={values.name}
@@ -312,45 +392,106 @@ export default function PitchForm({
         />
       </View>
 
-      {/* İlçe */}
-      <View className="mb-3">
-        {label(t('pitchForm.district'), true)}
-        <TouchableOpacity
-          onPress={() => setDistrictPickerOpen(true)}
-          style={[
-            inputStyle,
-            { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-          ]}
-        >
-          <Text style={{ color: districtName ? colors.text : colors.textMuted }}>
-            {districtName || t('pitchForm.districtPlaceholder')}
-          </Text>
-          <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
-        </TouchableOpacity>
+      {/* İl + ilçe yan yana: sayfanın tek ekrana sığması için. İl konumdan seçili
+          gelir; ilçe yalnızca seçili ilin ilçelerini listeler ve il seçilmeden
+          açılmaz (Maç Oluştur ile aynı sıra ve seçiciler). */}
+      <View style={{ flexDirection: 'row', marginBottom: FIELD_GAP }}>
+        {provincesAvailable && (
+          <View style={{ flex: 1, marginRight: 4 }}>
+            {label(t('pitchForm.province'), true)}
+            <TouchableOpacity
+              onPress={() => setProvincePickerOpen(true)}
+              style={[
+                inputStyle,
+                { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={{ flex: 1, color: provinceName ? colors.text : colors.textMuted }}
+              >
+                {provinceName || t('pitchForm.provincePlaceholder')}
+              </Text>
+              <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <View style={{ flex: 1, marginLeft: provincesAvailable ? 4 : 0 }}>
+          {label(t('pitchForm.district'), true)}
+          <TouchableOpacity
+            onPress={() => {
+              if (provincesAvailable && !provinceId) return;
+              setDistrictPickerOpen(true);
+            }}
+            disabled={provincesAvailable && !provinceId}
+            style={[
+              inputStyle,
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                opacity: provincesAvailable && !provinceId ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={{ flex: 1, color: districtName ? colors.text : colors.textMuted }}
+            >
+              {districtName || t('pitchForm.districtPlaceholder')}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Konum */}
-      <View className="mb-3">
-        {label(t('pitchForm.location'), true)}
-        <TouchableOpacity
-          onPress={useMyLocation}
-          disabled={locating}
-          className="flex-row items-center justify-center rounded-lg px-3 py-2 mb-2"
-          style={{ backgroundColor: colors.primary, opacity: locating ? 0.6 : 1 }}
+      {/* Konum: başlık ve "Konumumu Kullan" aynı satırda (dikey yer kazanmak için). */}
+      <View style={{ marginBottom: FIELD_GAP }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 6,
+          }}
         >
-          {locating ? (
-            <ActivityIndicator color="white" size="small" />
-          ) : (
-            <Ionicons name="locate-outline" size={18} color="white" />
-          )}
-          <Text className="text-white font-semibold ml-2">{t('pitchForm.useMyLocation')}</Text>
-        </TouchableOpacity>
+          <Text style={{ color: colors.primaryDark, fontWeight: '600' }}>
+            {t('pitchForm.location')}
+            <Text style={{ color: colors.danger }}> *</Text>
+          </Text>
+          <TouchableOpacity
+            onPress={useMyLocation}
+            disabled={locating}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderRadius: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              backgroundColor: colors.primary,
+              opacity: locating ? 0.6 : 1,
+            }}
+          >
+            {locating ? (
+              <ActivityIndicator color="white" size="small" />
+            ) : (
+              <Ionicons name="locate-outline" size={16} color="white" />
+            )}
+            <Text style={{ color: 'white', fontWeight: '600', fontSize: 13, marginLeft: 6 }}>
+              {t('pitchForm.useMyLocation')}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
         {hasCoords ? (
           <>
             <PitchLocationPicker
               latitude={values.latitude as number}
               longitude={values.longitude as number}
+              // Adminin iğneyi tam oturtması gerekiyor: yüksek kalıyor. Öneride
+              // sayfa tek ekrana sığsın diye alçak.
+              height={isAdmin ? 220 : 130}
               onChange={handleLocationChange}
             />
             <Text className="text-xs mt-1" style={{ color: colors.textMuted }}>
@@ -366,7 +507,7 @@ export default function PitchForm({
       </View>
 
       {/* Adres */}
-      <View className="mb-3">
+      <View style={{ marginBottom: FIELD_GAP }}>
         {label(t('pitchForm.address'), !isAdmin)}
         <TextInput
           value={values.address}
@@ -377,12 +518,12 @@ export default function PitchForm({
           placeholder={t('pitchForm.addressPlaceholder')}
           placeholderTextColor={colors.textMuted}
           multiline
-          style={[inputStyle, { minHeight: 60, textAlignVertical: 'top' }]}
+          style={[inputStyle, { minHeight: 48, textAlignVertical: 'top' }]}
         />
       </View>
 
       {/* Telefon + ücret */}
-      <View className="flex-row mb-3">
+      <View style={{ flexDirection: 'row', marginBottom: FIELD_GAP }}>
         <View className="flex-1 mr-2">
           {label(t('pitchForm.phone'), !isAdmin)}
           <TextInput
@@ -424,7 +565,7 @@ export default function PitchForm({
                 width: values.price ? priceMaxWidth : '100%',
                 color: colors.text,
                 fontSize: PRICE_FONT_SIZE,
-                paddingVertical: 10,
+                paddingVertical: 8,
               }}
             />
             {!!values.price && (
@@ -460,7 +601,7 @@ export default function PitchForm({
       </View>
 
       {/* Özellikler: seçmeli. Seçili olanlar sahaya aynen yazılıyor. */}
-      <View className="mb-3">
+      <View style={{ marginBottom: FIELD_GAP }}>
         {label(t('pitchForm.features'), !isAdmin)}
         <View className="flex-row flex-wrap">
           {FEATURE_PRESETS.map((feature) => {
@@ -478,10 +619,10 @@ export default function PitchForm({
                   flexDirection: 'row',
                   alignItems: 'center',
                   borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  marginRight: 8,
-                  marginBottom: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  marginRight: 5,
+                  marginBottom: 5,
                   backgroundColor: active ? colors.primary : colors.surfaceAlt,
                   borderWidth: 1,
                   borderColor: active ? colors.primary : colors.border,
@@ -500,7 +641,7 @@ export default function PitchForm({
       <TouchableOpacity
         onPress={handleSubmit}
         disabled={submitting}
-        className="rounded-lg py-3 items-center mt-1"
+        className="rounded-lg py-3 items-center"
         style={{ backgroundColor: colors.primary, opacity: submitting ? 0.6 : 1 }}
       >
         {submitting ? (
@@ -510,61 +651,30 @@ export default function PitchForm({
         )}
       </TouchableOpacity>
 
-      {/* İlçe seçici */}
-      <Modal visible={districtPickerOpen} transparent animationType="slide">
-        {/* Klavye açılınca liste ve arama kutusu klavyenin arkasında kalıyordu. */}
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay }}
-        >
-          <View
-            className="rounded-t-2xl p-4"
-            style={{ backgroundColor: colors.surface, maxHeight: '75%' }}
-          >
-            <View className="flex-row items-center justify-between mb-3">
-              <Text className="text-lg font-bold" style={{ color: colors.text }}>
-                {t('pitchForm.districtPlaceholder')}
-              </Text>
-              <TouchableOpacity onPress={() => setDistrictPickerOpen(false)}>
-                <Ionicons name="close" size={24} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              value={districtQuery}
-              onChangeText={setDistrictQuery}
-              placeholder={t('pitchForm.districtSearch')}
-              placeholderTextColor={colors.textMuted}
-              style={[inputStyle, { marginBottom: 10 }]}
-            />
-
-            <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-              {filteredDistricts.map((d) => (
-                <TouchableOpacity
-                  key={d.id}
-                  onPress={() => {
-                    set('districtId', d.id);
-                    setDistrictPickerOpen(false);
-                    setDistrictQuery('');
-                  }}
-                  className="py-3 px-2 rounded-lg"
-                  style={{
-                    backgroundColor:
-                      values.districtId === d.id ? colors.surfaceAlt : 'transparent',
-                  }}
-                >
-                  <Text style={{ color: colors.text }}>{d.label ?? d.name}</Text>
-                </TouchableOpacity>
-              ))}
-              {filteredDistricts.length === 0 && (
-                <Text className="text-center py-4" style={{ color: colors.textMuted }}>
-                  {t('pitchForm.districtNotFound')}
-                </Text>
-              )}
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* İl / ilçe seçiciler: Maç Oluştur'dakiyle aynı (ortada kart, konumdan
+          bulunan il en üstte). Seçilen il değişince ilçe sıfırlanır. */}
+      <ListPickerModal
+        visible={provincePickerOpen}
+        items={provinceItems}
+        pinned={detectedProvinceItem}
+        widthPadding={48}
+        onSelect={(item) => {
+          if (item.id !== provinceId) selectProvince(item.id);
+          setProvincePickerOpen(false);
+        }}
+        onClose={() => setProvincePickerOpen(false)}
+      />
+      <ListPickerModal
+        visible={districtPickerOpen}
+        items={districtItems}
+        emptyText={t('create.noDistrictsInProvince')}
+        widthPadding={56}
+        onSelect={(item) => {
+          set('districtId', item.id);
+          setDistrictPickerOpen(false);
+        }}
+        onClose={() => setDistrictPickerOpen(false)}
+      />
     </View>
   );
 }

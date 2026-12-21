@@ -10,11 +10,17 @@ import { turkeyTimestamp } from '@/lib/turkeyDate';
  * ve admin onaylayınca sahaya dönüşüyor.
  */
 
+export type Province = {
+  id: number;
+  name: string;
+};
+
 export type District = {
   id: number;
   name: string;
   /** İlçe adı birden çok ilde varsa "Merkez (Ankara)" gibi; yoksa name ile aynı. */
   label?: string;
+  provinceId?: number | null;
   provinceName?: string | null;
 };
 
@@ -52,10 +58,19 @@ export type PitchSuggestionRow = {
   users?: { name?: string; surname?: string } | null;
 };
 
+export async function fetchProvinces(): Promise<Province[]> {
+  const { data, error } = await supabase.from('provinces').select('id, name').order('name');
+  if (error) {
+    console.error('[Saha] iller alınamadı:', error);
+    return [];
+  }
+  return (data ?? []) as Province[];
+}
+
 export async function fetchDistricts(): Promise<District[]> {
   const { data, error } = await supabase
     .from('districts')
-    .select('id, name, provinces(name)')
+    .select('id, name, province_id, provinces(name)')
     .order('name');
   if (error) {
     console.error('[Saha] ilçeler alınamadı:', error);
@@ -64,6 +79,7 @@ export async function fetchDistricts(): Promise<District[]> {
   const rows = (data ?? []).map((r: any) => ({
     id: r.id as number,
     name: r.name as string,
+    provinceId: (r.province_id as number | null) ?? null,
     provinceName: (Array.isArray(r.provinces) ? r.provinces[0]?.name : r.provinces?.name) ?? null,
   }));
   // Aynı ad birden çok ilde var ("Merkez" 51 ilde); listede il ile ayırt edilsin.
