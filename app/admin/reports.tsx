@@ -8,8 +8,10 @@ import { fetchAdminReports, updateReportStatus, AdminReportRow } from '@/service
 import { fetchPitchSuggestions } from '@/services/pitches';
 import AddPitchPanel from '@/components/admin/AddPitchPanel';
 import PitchSuggestionsPanel from '@/components/admin/PitchSuggestionsPanel';
+import UsersPanel from '@/components/admin/UsersPanel';
+import Pagination from '@/components/admin/Pagination';
 
-type AdminTab = 'reports' | 'add' | 'suggestions';
+type AdminTab = 'users' | 'reports' | 'add' | 'suggestions';
 
 function formatDateTime(iso: string): string {
   try {
@@ -41,9 +43,11 @@ export default function AdminReportsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [totalUsers, setTotalUsers] = useState<number | null>(null);
-  const [tab, setTab] = useState<AdminTab>('reports');
+  const [tab, setTab] = useState<AdminTab>('users');
   const [pendingSuggestions, setPendingSuggestions] = useState(0);
   const [reportsPage, setReportsPage] = useState(0);
+  // Aşağı çekip yenileyince kullanıcı listesi de yeniden yüklensin.
+  const [usersRefreshToken, setUsersRefreshToken] = useState(0);
   // Erken donusten SONRA duruyordu: isAdmin false olunca hook atlanip React
   // "beklenenden az hook" hatasi veriyordu.
   const [statusModalReport, setStatusModalReport] = useState<AdminReportRow | null>(null);
@@ -123,6 +127,7 @@ export default function AdminReportsScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
+    setUsersRefreshToken((n) => n + 1);
     await loadReports();
     setRefreshing(false);
   };
@@ -256,6 +261,7 @@ export default function AdminReportsScreen() {
           {/* Sekmeler */}
           <View style={{ flexDirection: 'row', backgroundColor: '#e5e7eb', borderRadius: 10, padding: 3, marginBottom: 12 }}>
             {([
+              { key: 'users', label: t('admin.tabs.users'), badge: 0 },
               { key: 'reports', label: t('admin.tabs.reports'), badge: 0 },
               { key: 'add', label: t('admin.tabs.addPitch'), badge: 0 },
               { key: 'suggestions', label: t('admin.tabs.suggestions'), badge: pendingSuggestions },
@@ -297,6 +303,7 @@ export default function AdminReportsScreen() {
             ))}
           </View>
 
+          {tab === 'users' && <UsersPanel refreshToken={usersRefreshToken} />}
           {tab === 'add' && (
             <View style={{ backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, padding: 14 }}>
               <AddPitchPanel onAdded={loadReports} />
@@ -363,39 +370,7 @@ export default function AdminReportsScreen() {
           </ScrollView>
 
           {/* Sayfalama */}
-          {reports.length > REPORTS_PAGE_SIZE && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10 }}>
-              <TouchableOpacity
-                onPress={() => setReportsPage((p) => Math.max(0, p - 1))}
-                disabled={currentReportsPage === 0}
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: currentReportsPage === 0 ? '#e5e7eb' : '#065f46',
-                }}
-              >
-                <Ionicons name="chevron-back" size={16} color={currentReportsPage === 0 ? '#9ca3af' : 'white'} />
-              </TouchableOpacity>
-              <Text style={{ marginHorizontal: 14, fontSize: 13, fontWeight: '600', color: '#374151' }}>
-                {t('admin.reports.pageOf')
-                  .replace('{current}', String(currentReportsPage + 1))
-                  .replace('{total}', String(totalReportPages))}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setReportsPage((p) => Math.min(totalReportPages - 1, p + 1))}
-                disabled={currentReportsPage >= totalReportPages - 1}
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: currentReportsPage >= totalReportPages - 1 ? '#e5e7eb' : '#065f46',
-                }}
-              >
-                <Ionicons name="chevron-forward" size={16} color={currentReportsPage >= totalReportPages - 1 ? '#9ca3af' : 'white'} />
-              </TouchableOpacity>
-            </View>
-          )}
+          <Pagination page={currentReportsPage} totalPages={totalReportPages} onChange={setReportsPage} />
           </>
           )}
         </ScrollView>
